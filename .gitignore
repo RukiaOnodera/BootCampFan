@@ -1,0 +1,9 @@
+# Build output (run build.cmd)
+/app/
+bin/
+obj/
+
+# Local settings
+settings.ini
+.vs/
+*.user
