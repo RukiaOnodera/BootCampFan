@@ -2,13 +2,28 @@
 
 Boot CampのWindowsで動く、Intel Mac用のファンコントロールアプリです。画面はWinUI 3製で、Windowsのライト/ダーク設定に従います。MacBook Pro 16,1（T2搭載）で動作を確認しています。
 
-## ダウンロード
+## インストール
 
-[Releases](https://github.com/RukiaOnodera/BootCampFan/releases/latest) から `BootCampFan-*-win-x64.zip` をダウンロードして展開してください。コード署名をしていないため、初回起動時にWindows SmartScreenの警告が出ることがあります。
+1. [Releases](https://github.com/RukiaOnodera/BootCampFan/releases/latest) から `BootCampFan-*-setup.exe` をダウンロードして実行します。
+2. 画面の案内に従って進めます。ファンの制御に必要なドライバ [PawnIO](https://pawnio.eu/) が入っていなければ、公式の配布元からダウンロードして一緒にインストールします（このときだけインターネット接続が必要）。
+
+コード署名をしていないため、Windows SmartScreenの警告が出ることがあります。
+
+更新するときも、新しいインストーラーを実行するだけです。設定は引き継がれます。アンインストールはWindowsの「設定」→「アプリ」から行います。PawnIOはほかのアプリも使うことがあるため残します。不要なら、同じ画面で「PawnIO」を削除してください。
+
+### zip版
+
+インストールせずに使う場合は、`BootCampFan-*-win-x64.zip` を展開し、`BootCampFan` フォルダーの `BootCampFan.exe` を起動します。PawnIOは [公式サイト](https://pawnio.eu/) から自分でインストールしてください。移動するときはフォルダーごと移してください。exeだけでは動きません。
+
+## 必要なもの
+
+- T2チップ搭載のIntel Mac（2018〜2020年頃の機種）。T2のないMacには対応していません。
+- 64ビット版のWindows 10（1809以降）またはWindows 11。動作を確認したのはWindows 11だけです。
+- 管理者権限。
+
+Macs Fan Controlは不要です。同時に動かすと互いの設定を上書きしてしまうため、起動中はこのアプリからの制御を行いません。
 
 ## 使い方
-
-先に「必要なもの」をそろえ、展開した `BootCampFan` フォルダーの `BootCampFan.exe` を起動します（管理者権限が必要）。移動するときはフォルダーごと移してください。exeだけでは動きません。
 
 | モード | 動作 |
 |---|---|
@@ -19,15 +34,8 @@ Boot CampのWindowsで動く、Intel Mac用のファンコントロールアプ�
 
 - ウィンドウを閉じても通知領域で動き続けます。終了は通知領域アイコンの右クリックメニューから。
 - 設定はexeと同じフォルダーの `settings.ini` に保存されます。
-- 自動起動はタスクスケジューラに `BootCampFan` として登録されます。exeを移動したら、一度オフにして入れ直してください。
-- 自動起動を使う場合は、アプリのフォルダーを `C:\Program Files` の下など、管理者しか書き込めない場所に置いてください。管理者権限で自動的に起動するため、誰でも書き込める場所ではexeを差し替えられる危険があります。
-
-## 必要なもの
-
-- [.NET 10 デスクトップ ランタイム（x64）](https://dotnet.microsoft.com/download/dotnet/10.0)。.NET 10 SDKにも含まれます。Windows App SDKはアプリに同梱しています。
-- SMCドライバ `AppleSMC`。**Macs Fan Control**をインストールすると入ります。アンインストールすると、このアプリも動かなくなります。
-- SMCを使えるアプリは一度に1つです。Macs Fan Control本体は終了しておいてください。
-
+- 自動起動はタスクスケジューラに `BootCampFan` として登録されます。zip版でexeを移動したら、一度オフにして入れ直してください。
+- zip版で自動起動を使う場合は、フォルダーを `C:\Program Files` の下など、管理者しか書き込めない場所に置いてください。管理者権限で自動的に起動するため、誰でも書き込める場所ではexeを差し替えられる危険があります。
 ## 安全のための動作
 
 - 回転数は、SMCが報告する最小〜最大の範囲内に収めます。
@@ -37,14 +45,18 @@ Boot CampのWindowsで動く、Intel Mac用のファンコントロールアプ�
 
 ## ビルド
 
-自分でビルドする場合だけ必要な手順です。`build.cmd` を実行します。.NET 10 SDKが必要です。NuGetパッケージは自動で復元され、結果は `app` に出力されます。
+自分でビルドする場合だけ必要な手順です。[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) が必要です。NuGetパッケージは自動で復元されます。
 
+- `build.cmd`: アプリを `app` に出力します。
+- `release.ps1`: 配布用のインストーラーとzipを `dist` に出力します。[Inno Setup 6](https://jrsoftware.org/isinfo.php) も必要です。
 ## 補足
 
-ファンの制御に失敗すると過熱するおそれがあります。自己責任で使ってください。AppleおよびMacs Fan Controlの開発元とは関係のない、非公式のアプリです。
+ファンの制御に失敗すると過熱するおそれがあります。自己責任で使ってください。AppleおよびPawnIOの開発元とは関係のない、非公式のアプリです。
 
 センサー名はSMCキーからの推定で、Appleの公式名称ではありません。名前にカーソルを合わせると元のキーが表示されます。
 
 ## ライセンス
 
 [MIT License](LICENSE)
+
+SMCとの通信には、[PawnIO](https://github.com/namazso/PawnIO)（GPL-2.0、例外条項付き。同梱していません）と、その公式モジュール [AppleT2Smc](third_party/PawnIO.Modules)（LGPL-2.1以降、ソース付きで同梱）を使っています。そのほかの同梱物のライセンスは、配布物の `licenses` フォルダーにあります。

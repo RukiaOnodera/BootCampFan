@@ -67,6 +67,7 @@ namespace BootCampFan
             this.controller = controller;
             InitializeComponent();
             ExtendsContentIntoTitleBar = true;
+            AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "app.ico"));
             SetTitleBar(AppTitleBar);
             MatchCaptionButtons();
             ((FrameworkElement)Content).ActualThemeChanged += delegate { MatchCaptionButtons(); };

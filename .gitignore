@@ -7,3 +7,4 @@ obj/
 settings.ini
 .vs/
 *.user
+/dist/

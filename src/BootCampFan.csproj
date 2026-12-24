@@ -5,12 +5,14 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>BootCampFan</RootNamespace>
     <AssemblyName>BootCampFan</AssemblyName>
-    <Version>2.0.0</Version>
+    <Version>2.1.0</Version>
     <Product>Boot Camp Fan</Product>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <SelfContained>false</SelfContained>
+    <!-- Ship .NET with the app, so users have nothing else to install. -->
+    <SelfContained>true</SelfContained>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
     <!-- Ship the Windows App SDK with the app, so it does not depend on which runtime versions are installed. -->
@@ -28,6 +30,9 @@
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <!-- Only the WinUI part; the full Microsoft.WindowsAppSDK package adds about 60 MB of AI components. -->
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
-    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\third_party\PawnIO.Modules\AppleT2Smc.bin" Link="AppleT2Smc.bin" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="app.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

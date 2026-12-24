@@ -15,13 +15,18 @@ namespace BootCampFan
 {
     static class Program
     {
+        const string InstanceName = @"Local\BootCampFan.Instance", ShowName = @"Local\BootCampFan.Show", QuitName = @"Local\BootCampFan.Quit";
+
         [STAThread]
         static int Main(string[] args)
         {
             if (args.Length == 2 && args[0] == "--watchdog") return Watchdog(int.Parse(args[1]));
 
-            using var mutex = new Mutex(true, @"Local\BootCampFan.Instance", out bool first);
-            using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\BootCampFan.Show");
+            if (args.Contains("--exit")) return RequestExit();
+
+            using var mutex = new Mutex(true, InstanceName, out bool first);
+            using var show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowName);
+            using var quit = new EventWaitHandle(false, EventResetMode.AutoReset, QuitName);
             if (!first) { show.Set(); return 0; }
 
             Process.Start(new ProcessStartInfo(Environment.ProcessPath, "--watchdog " + Environment.ProcessId) { UseShellExecute = false }).Dispose();
@@ -35,10 +40,26 @@ namespace BootCampFan
                     SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(queue));
                     app = new App(args.Contains("--tray"));
                     ThreadPool.RegisterWaitForSingleObject(show, delegate { queue.TryEnqueue(app.ShowWindow); }, null, -1, false);
+                    ThreadPool.RegisterWaitForSingleObject(quit, delegate { queue.TryEnqueue(app.Quit); }, null, -1, true);
                 });
             }
             finally { app?.ReleaseFans(); }
             return 0;
+        }
+
+        // For the installer: quit a running copy cleanly, so the fans are released and no file stays locked.
+        static int RequestExit()
+        {
+            if (!EventWaitHandle.TryOpenExisting(QuitName, out EventWaitHandle quit)) return 0;
+            using (quit) quit.Set();
+            for (int i = 0; i < 150; i++)
+            {
+                Process[] running = Process.GetProcessesByName("BootCampFan");
+                foreach (Process p in running) p.Dispose();
+                if (running.Length <= 1) return 0; // only this process is left
+                Thread.Sleep(100);
+            }
+            return 1;
         }
 
         // If the main process is killed, forced fan speeds would otherwise persist in the SMC.
@@ -46,8 +67,9 @@ namespace BootCampFan
         {
             try { using Process p = Process.GetProcessById(pid); p.WaitForExit(); }
             catch (ArgumentException) { } // already gone
+            if (Mutex.TryOpenExisting(InstanceName, out Mutex other)) { other.Dispose(); return 0; } // a new copy has taken over
             try { Controller.RestoreAutomatic(); return 0; }
-            catch (SmcException) { return 1; } // a new instance already owns the device
+            catch (SmcException) { return 1; }
         }
     }
 
@@ -114,7 +136,7 @@ namespace BootCampFan
             settings.Save();
         }
 
-        void Quit()
+        public void Quit()
         {
             ReleaseFans();
             tray.Dispose();

@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
-using System.ServiceProcess;
 using System.Text;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
@@ -22,17 +23,25 @@ namespace BootCampFan
     }
 
     /// <summary>
-    /// Talks to the Apple SMC through the signed "AppleSMC" kernel service (\\.\APPLESMC),
-    /// which handles both the MMIO protocol (T2 Macs) and the legacy port protocol.
-    /// The device accepts a single open handle at a time.
+    /// Talks to the SMC of T2 Macs through the PawnIO driver (https://pawnio.eu) and its signed
+    /// AppleT2Smc module, using only PawnIO's device I/O control interface.
     /// </summary>
     public sealed class SmcDevice : IDisposable
     {
-        const string ServiceName = "AppleSMC";
-        const uint IoctlRead = 0x220000;     // in: key[4] size[1]          out: 32 bytes
-        const uint IoctlWrite = 0x220004;    // in: key[4] size[1] data[n]  out: 1 byte
-        const uint IoctlKeyAt = 0x220008;    // in: u32 index               out: key[4]
-        const uint IoctlInfo = 0x22000C;     // in: key[4]                  out: size[1] type[4] attr[1]
+        const string DevicePath = @"\\?\GLOBALROOT\Device\PawnIO";
+        const string ModuleFile = "AppleT2Smc.bin";
+        const string MutexName = @"Global\AppleSmcAccess"; // also used by RPMac, the other user of this module
+
+        // CTL_CODE(41394, function, METHOD_BUFFERED, FILE_ANY_ACCESS), see pawnio_um.h
+        const uint IoctlLoadBinary = 41394u << 16 | 0x821 << 2;
+        const uint IoctlExecute = 41394u << 16 | 0x841 << 2;
+        const int FunctionNameSize = 32, CellSize = 8;
+
+        // Commands of ioctl_smc_read, see third_party/PawnIO.Modules/AppleT2Smc.p
+        const byte CmdRead = 0x10, CmdKeyAt = 0x12, CmdInfo = 0x13;
+        const int MaxData = 32;
+
+        const int ErrorFileNotFound = 2, ErrorPathNotFound = 3, ErrorAccessDenied = 5, ErrorNotSupported = 50;
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr sec, uint disposition, uint flags, IntPtr template);
@@ -41,66 +50,98 @@ namespace BootCampFan
         static extern bool DeviceIoControl(SafeFileHandle h, uint code, byte[] input, int inLen, byte[] output, int outLen, out int returned, IntPtr overlapped);
 
         readonly SafeFileHandle handle;
+        readonly Mutex busy;
         readonly object gate = new object();
         readonly Dictionary<string, SmcKeyInfo?> infoCache = new Dictionary<string, SmcKeyInfo?>();
 
-        SmcDevice(SafeFileHandle h) { handle = h; }
-
-        public static SmcDevice Open()
+        SmcDevice(SafeFileHandle h)
         {
-            EnsureServiceRunning();
-            int error = 0;
-            // Another instance (or our watchdog) may hold the exclusive handle for a moment.
-            for (int attempt = 0; attempt < 15; attempt++)
+            handle = h;
+            busy = new Mutex(false, MutexName);
+        }
+
+        public static SmcDevice Open() { return Open(AppDomain.CurrentDomain.BaseDirectory); }
+
+        public static SmcDevice Open(string moduleDirectory)
+        {
+            // Two controllers would keep overwriting each other's fan speeds.
+            Process[] others = Process.GetProcessesByName("MacsFanControl");
+            foreach (Process p in others) p.Dispose();
+            if (others.Length > 0) throw new SmcException("Macs Fan Controlが動作中です。終了すると制御を始めます。");
+
+            byte[] module;
+            try { module = File.ReadAllBytes(Path.Combine(moduleDirectory, ModuleFile)); }
+            catch (IOException) { throw new SmcException(ModuleFile + " が見つかりません。アプリを入れ直してください。"); }
+
+            SafeFileHandle h = CreateFile(DevicePath, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+            if (h.IsInvalid)
             {
-                SafeFileHandle h = CreateFile(@"\\.\APPLESMC", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
-                if (!h.IsInvalid) return new SmcDevice(h);
-                error = Marshal.GetLastWin32Error();
+                int error = Marshal.GetLastWin32Error();
                 h.Dispose();
-                Thread.Sleep(200);
+                if (error == ErrorFileNotFound || error == ErrorPathNotFound)
+                    throw new SmcException("PawnIOドライバが見つかりません。https://pawnio.eu からインストールしてください。");
+                if (error == ErrorAccessDenied)
+                    throw new SmcException("PawnIOドライバを開く権限がありません。管理者として実行してください。");
+                throw new SmcException("PawnIOドライバを開けませんでした: " + new Win32Exception(error).Message);
             }
-            throw new SmcException("SMCを開けませんでした（" + new Win32Exception(error).Message +
-                "）。Macs Fan Controlなど、他のファン制御アプリを終了してください。");
-        }
-
-        static void EnsureServiceRunning()
-        {
-            using (var sc = new ServiceController(ServiceName))
+            var device = new SmcDevice(h);
+            int returned = 0, loadError = 0;
+            // Loading already talks to the SMC, so it needs the same protection as any other access.
+            bool loaded = device.Exclusive(() =>
             {
-                ServiceControllerStatus status;
-                try { status = sc.Status; }
-                catch (InvalidOperationException)
-                {
-                    throw new SmcException("SMCドライバ（AppleSMC）が見つかりません。Macs Fan Controlをインストールするとドライバも入ります。");
-                }
-                if (status == ServiceControllerStatus.Running) return;
-                try
-                {
-                    if (status != ServiceControllerStatus.StartPending) sc.Start();
-                    sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(10));
-                }
-                catch (Exception e)
-                {
-                    string detail = e.InnerException != null ? e.InnerException.Message : e.Message;
-                    throw new SmcException("SMCドライバを起動できませんでした: " + detail);
-                }
-            }
+                bool ok = DeviceIoControl(h, IoctlLoadBinary, module, module.Length, null, 0, out returned, IntPtr.Zero);
+                if (!ok) loadError = Marshal.GetLastWin32Error();
+                return ok;
+            });
+            if (loaded) return device;
+            device.Dispose();
+            throw new SmcException(loadError == ErrorNotSupported
+                ? "このMacには対応していません。T2チップ搭載のIntel Macが必要です。"
+                : loadError == 0 ? "SMCがほかのアプリに使われています。"
+                : "SMCモジュールを読み込めませんでした: " + new Win32Exception(loadError).Message);
         }
 
-        static byte[] KeyBytes(string key)
+        bool Exclusive(Func<bool> action)
         {
-            if (key.Length != 4) throw new ArgumentException("SMC key must be 4 characters: " + key);
-            return Encoding.ASCII.GetBytes(key);
-        }
-
-        int Call(uint code, byte[] input, byte[] output)
-        {
-            int returned;
             lock (gate)
             {
-                if (handle.IsClosed) return -1;
-                return DeviceIoControl(handle, code, input, input.Length, output, output.Length, out returned, IntPtr.Zero) ? returned : -1;
+                bool held;
+                try { held = busy.WaitOne(1000); }
+                catch (AbandonedMutexException) { held = true; } // the previous owner died; the SMC itself is fine
+                if (!held) return false;
+                try { return action(); }
+                finally { busy.ReleaseMutex(); }
             }
+        }
+
+        /// <summary>Runs a module function. PawnIO passes every value as a 64-bit cell.</summary>
+        long[] Execute(string function, long[] input, int outputCells)
+        {
+            var i = new byte[FunctionNameSize + input.Length * CellSize];
+            Encoding.ASCII.GetBytes(function, 0, function.Length, i, 0);
+            Buffer.BlockCopy(input, 0, i, FunctionNameSize, input.Length * CellSize);
+            var o = new byte[outputCells * CellSize];
+            int returned = 0;
+            if (!Exclusive(() => !handle.IsClosed && DeviceIoControl(handle, IoctlExecute, i, i.Length, o, o.Length, out returned, IntPtr.Zero))) return null;
+            if (returned < o.Length) return null;
+            var cells = new long[outputCells];
+            Buffer.BlockCopy(o, 0, cells, 0, o.Length);
+            return cells;
+        }
+
+        byte[] Query(byte command, uint key, int length)
+        {
+            long[] cells = Execute("ioctl_smc_read", new long[] { command, key, length }, MaxData);
+            if (cells == null) return null;
+            var data = new byte[length];
+            for (int i = 0; i < length; i++) data[i] = (byte)cells[i];
+            return data;
+        }
+
+        static uint Pack(string key)
+        {
+            if (key.Length != 4) throw new ArgumentException("SMC key must be 4 characters: " + key);
+            return BitConverter.ToUInt32(Encoding.ASCII.GetBytes(key), 0);
         }
 
         public SmcKeyInfo? GetInfo(string key)
@@ -109,13 +150,10 @@ namespace BootCampFan
             {
                 SmcKeyInfo? cached;
                 if (infoCache.TryGetValue(key, out cached)) return cached;
-                var o = new byte[6];
-                SmcKeyInfo? result = null;
-                if (Call(IoctlInfo, KeyBytes(key), o) >= 6 && o[0] >= 1 && o[0] <= 32)
-                {
-                    result = new SmcKeyInfo { Size = o[0], Type = Encoding.ASCII.GetString(o, 1, 4), Attributes = o[5] };
-                    infoCache[key] = result; // failures are not cached: they may be transient
-                }
+                byte[] d = Query(CmdInfo, Pack(key), 6); // size, type[4], attributes
+                if (d == null || d[0] < 1 || d[0] > MaxData) return null; // not cached: the failure may be transient
+                SmcKeyInfo? result = new SmcKeyInfo { Size = d[0], Type = Encoding.ASCII.GetString(d, 1, 4), Attributes = d[5] };
+                infoCache[key] = result;
                 return result;
             }
         }
@@ -123,15 +161,7 @@ namespace BootCampFan
         public byte[] ReadRaw(string key)
         {
             SmcKeyInfo? info = GetInfo(key);
-            if (info == null) return null;
-            var i = new byte[5];
-            KeyBytes(key).CopyTo(i, 0);
-            i[4] = (byte)info.Value.Size;
-            var o = new byte[32];
-            if (Call(IoctlRead, i, o) < info.Value.Size) return null;
-            var data = new byte[info.Value.Size];
-            Array.Copy(o, data, data.Length);
-            return data;
+            return info == null ? null : Query(CmdRead, Pack(key), info.Value.Size);
         }
 
         /// <summary>Returns NaN when the key is missing, unreadable, or not numeric.</summary>
@@ -143,24 +173,26 @@ namespace BootCampFan
 
         public bool Write(string key, double value)
         {
-            // Fan control is the only thing this app may ever change.
+            // Fan control is the only thing this app may ever change. The module enforces the same rule.
             bool allowed = key == "FS! " || (key[0] == 'F' && char.IsDigit(key[1]) && (key.EndsWith("Md") || key.EndsWith("Tg")));
             if (!allowed) throw new ArgumentException("Refusing to write SMC key " + key);
             SmcKeyInfo? info = GetInfo(key);
             if (info == null) return false;
             byte[] data = Encode(info.Value.Type, info.Value.Size, value);
             if (data == null) return false;
-            var i = new byte[5 + data.Length];
-            KeyBytes(key).CopyTo(i, 0);
-            i[4] = (byte)data.Length;
-            data.CopyTo(i, 5);
-            return Call(IoctlWrite, i, new byte[1]) >= 0;
+            var cells = new long[2 + MaxData];
+            cells[0] = Pack(key);
+            cells[1] = data.Length;
+            for (int i = 0; i < data.Length; i++) cells[2 + i] = data[i];
+            return Execute("ioctl_smc_write", cells, 0) != null;
         }
 
         public string KeyAt(uint index)
         {
-            var o = new byte[4];
-            return Call(IoctlKeyAt, BitConverter.GetBytes(index), o) >= 4 ? Encoding.ASCII.GetString(o) : null;
+            byte[] big = BitConverter.GetBytes(index);
+            Array.Reverse(big); // the SMC expects the index big-endian
+            byte[] d = Query(CmdKeyAt, BitConverter.ToUInt32(big, 0), 4);
+            return d == null ? null : Encoding.ASCII.GetString(d);
         }
 
         static int HexDigit(char c)
@@ -200,7 +232,11 @@ namespace BootCampFan
 
         public void Dispose()
         {
-            lock (gate) handle.Dispose();
+            lock (gate)
+            {
+                handle.Dispose();
+                busy.Dispose();
+            }
         }
     }
 }
