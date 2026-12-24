@@ -2,9 +2,13 @@
 
 Boot CampのWindowsで動く、Intel Mac用のファンコントロールアプリです。画面はWinUI 3製で、Windowsのライト/ダーク設定に従います。MacBook Pro 16,1（T2搭載）で動作を確認しています。
 
+## ダウンロード
+
+[Releases](https://github.com/RukiaOnodera/BootCampFan/releases/latest) から `BootCampFan-*-win-x64.zip` をダウンロードして展開してください。コード署名をしていないため、初回起動時にWindows SmartScreenの警告が出ることがあります。
+
 ## 使い方
 
-先に「ビルド」の手順で `app` フォルダーを作り、`app\BootCampFan.exe` を起動します（管理者権限が必要）。移動するときは `app` フォルダーごと移してください。exeだけでは動きません。
+先に「必要なもの」をそろえ、展開した `BootCampFan` フォルダーの `BootCampFan.exe` を起動します（管理者権限が必要）。移動するときはフォルダーごと移してください。exeだけでは動きません。
 
 | モード | 動作 |
 |---|---|
@@ -16,11 +20,11 @@ Boot CampのWindowsで動く、Intel Mac用のファンコントロールアプ�
 - ウィンドウを閉じても通知領域で動き続けます。終了は通知領域アイコンの右クリックメニューから。
 - 設定はexeと同じフォルダーの `settings.ini` に保存されます。
 - 自動起動はタスクスケジューラに `BootCampFan` として登録されます。exeを移動したら、一度オフにして入れ直してください。
-- 自動起動を使う場合は、`app` フォルダーを `C:\Program Files` の下など、管理者しか書き込めない場所に置いてください。管理者権限で自動的に起動するため、誰でも書き込める場所ではexeを差し替えられる危険があります。
+- 自動起動を使う場合は、アプリのフォルダーを `C:\Program Files` の下など、管理者しか書き込めない場所に置いてください。管理者権限で自動的に起動するため、誰でも書き込める場所ではexeを差し替えられる危険があります。
 
 ## 必要なもの
 
-- .NET 10 デスクトップランタイム（.NET 10 SDKに含まれます）。Windows App SDKは `app` に同梱しています。
+- [.NET 10 デスクトップ ランタイム（x64）](https://dotnet.microsoft.com/download/dotnet/10.0)。.NET 10 SDKにも含まれます。Windows App SDKはアプリに同梱しています。
 - SMCドライバ `AppleSMC`。**Macs Fan Control**をインストールすると入ります。アンインストールすると、このアプリも動かなくなります。
 - SMCを使えるアプリは一度に1つです。Macs Fan Control本体は終了しておいてください。
 
@@ -33,7 +37,7 @@ Boot CampのWindowsで動く、Intel Mac用のファンコントロールアプ�
 
 ## ビルド
 
-`build.cmd` を実行します。.NET 10 SDKが必要です。NuGetパッケージは自動で復元され、結果は `app` に出力されます。
+自分でビルドする場合だけ必要な手順です。`build.cmd` を実行します。.NET 10 SDKが必要です。NuGetパッケージは自動で復元され、結果は `app` に出力されます。
 
 ## 補足
 
