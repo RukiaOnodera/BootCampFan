@@ -67,7 +67,7 @@ namespace BootCampFan
             // Two controllers would keep overwriting each other's fan speeds.
             Process[] others = Process.GetProcessesByName("MacsFanControl");
             foreach (Process p in others) p.Dispose();
-            if (others.Length > 0) throw new SmcException("Macs Fan Controlが動作中です。終了すると制御を始めます。");
+            if (others.Length > 0) throw new SmcException("ほかのファン制御アプリが動作中です。終了すると制御を始めます。");
 
             byte[] module;
             try { module = File.ReadAllBytes(Path.Combine(moduleDirectory, ModuleFile)); }
