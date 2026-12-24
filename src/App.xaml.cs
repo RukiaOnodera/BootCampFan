@@ -6,6 +6,7 @@ using System.Security;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Win32;
@@ -82,15 +83,26 @@ namespace BootCampFan
                 window.Render(snap);
                 tray.Render(snap);
             });
-            // Raised on a SystemEvents thread; both handlers only touch the thread-safe controller.
+            SubscribeSystemEvents();
+            controller.Start();
+            if (!startHidden) ShowWindow();
+        }
+
+        void SubscribeSystemEvents()
+        {
             SystemEvents.PowerModeChanged += (s, e) =>
             {
                 if (e.Mode == PowerModes.Suspend) controller.Pause();
                 else if (e.Mode == PowerModes.Resume) controller.Resume();
             };
-            SystemEvents.SessionEnding += delegate { ReleaseFans(); };
-            controller.Start();
-            if (!startHidden) ShowWindow();
+            // Another app may still cancel the shutdown, so only pause here and carry on if we survive.
+            SystemEvents.SessionEnding += async delegate
+            {
+                controller.Pause();
+                await Task.Delay(TimeSpan.FromSeconds(30));
+                if (released == 0) controller.Resume();
+            };
+            SystemEvents.SessionEnded += delegate { ReleaseFans(); };
         }
 
         public void ShowWindow() { window?.BringToFront(); }
@@ -116,7 +128,7 @@ namespace BootCampFan
 
         static int Schtasks(string arguments)
         {
-            using Process p = Process.Start(new ProcessStartInfo("schtasks.exe", arguments) { UseShellExecute = false, CreateNoWindow = true });
+            using Process p = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), arguments) { UseShellExecute = false, CreateNoWindow = true });
             p.WaitForExit();
             return p.ExitCode;
         }
@@ -134,7 +146,8 @@ namespace BootCampFan
                 "<Principals><Principal id=\"Author\"><UserId>" + user + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>" +
                 "<Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>" +
                 "<Actions Context=\"Author\"><Exec><Command>" + exe + "</Command><Arguments>--tray</Arguments></Exec></Actions></Task>";
-            string file = Path.GetTempFileName();
+            // Next to the exe rather than in %TEMP%, so it is as protected as the exe itself.
+            string file = Path.Combine(AppContext.BaseDirectory, "autostart.xml");
             try
             {
                 File.WriteAllText(file, xml, Encoding.Unicode);

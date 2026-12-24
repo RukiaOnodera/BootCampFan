@@ -68,6 +68,8 @@ namespace BootCampFan
             InitializeComponent();
             ExtendsContentIntoTitleBar = true;
             SetTitleBar(AppTitleBar);
+            MatchCaptionButtons();
+            ((FrameworkElement)Content).ActualThemeChanged += delegate { MatchCaptionButtons(); };
 
             double scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
             AppWindow.Resize(new SizeInt32((int)(980 * scale), (int)(740 * scale)));
@@ -94,6 +96,13 @@ namespace BootCampFan
             ShowMode();
             UpdateManualLabels();
             _ = LoadAutoStart();
+        }
+
+        // The minimize/maximize/close glyphs do not follow the app theme by themselves.
+        void MatchCaptionButtons()
+        {
+            bool dark = ((FrameworkElement)Content).ActualTheme == ElementTheme.Dark;
+            AppWindow.TitleBar.PreferredTheme = dark ? TitleBarTheme.Dark : TitleBarTheme.Light;
         }
 
         public void BringToFront()

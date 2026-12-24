@@ -4,7 +4,7 @@ rem Intermediate files go to %TEMP%: the XAML compiler fails on paths longer tha
 rem Extra arguments are passed on to "dotnet publish".
 setlocal
 cd /d "%~dp0"
-set WORK=%TEMP%\BootCampFan-build
+set "WORK=%TEMP%\BootCampFan-build"
 "%ProgramFiles%\dotnet\dotnet.exe" publish src\BootCampFan.csproj -c Release -o app --nologo -v minimal ^
- -p:BaseIntermediateOutputPath=%WORK%\obj\ -p:BaseOutputPath=%WORK%\bin\ %*
+ "-p:BaseIntermediateOutputPath=%WORK%\obj/" "-p:BaseOutputPath=%WORK%\bin/" %*
 exit /b %ERRORLEVEL%

@@ -108,6 +108,7 @@ namespace BootCampFan
                 }
             }
             catch (IOException) { }          // first run
+            catch (UnauthorizedAccessException) { }
             catch (FormatException) { }      // damaged file: keep the defaults
             catch (IndexOutOfRangeException) { }
             if (!Enum.IsDefined(typeof(FanMode), s.Mode)) s.Mode = FanMode.Auto;
@@ -144,6 +145,9 @@ namespace BootCampFan
         const double OverheatOn = 97, OverheatOff = 88;
         const int OverheatHoldMs = 10000;
         const int MaxBadTicks = 4;
+        const int RetryAfterMs = 30000;
+
+        const string RefusedMessage = "SMCがファン制御を受け付けないため、自動制御に戻しています";
 
         static readonly Dictionary<string, string> Names = new Dictionary<string, string> {
             {"TCMX","CPU 最高コア"},{"TCXC","CPU PECI"},{"TC0E","CPU ダイ E"},{"TC0F","CPU ダイ F"},{"TC0P","CPU 近接"},
@@ -170,6 +174,7 @@ namespace BootCampFan
         readonly System.Diagnostics.Stopwatch hotFor = new System.Diagnostics.Stopwatch();
         double filtered = double.NaN;
         int badTemps, badWrites;
+        readonly System.Diagnostics.Stopwatch sinceRefused = new System.Diagnostics.Stopwatch();
 
         public event Action<Snapshot> Updated;
 
@@ -223,7 +228,10 @@ namespace BootCampFan
                 {
                     lock (controlLock)
                     {
+                        // Stop() may have released the fans while we waited for the lock.
+                        if (stopping) return;
                         if (smc == null) Connect();
+                        if (stopping) return;
                         snap = Tick();
                     }
                 }
@@ -262,6 +270,7 @@ namespace BootCampFan
             sensorKeys = keys;
             filtered = double.NaN;
             badTemps = badWrites = 0;
+            sinceRefused.Reset();
             overheated = false;
             engaged = true;   // a previous run may have crashed in forced mode
         }
@@ -312,6 +321,8 @@ namespace BootCampFan
             {
                 overheated = false;
                 hotFor.Reset();
+                sinceRefused.Reset();
+                badTemps = badWrites = 0;
                 filtered = double.NaN;
                 snap.ControlTemp = Pick(cfg.Source, snap);
                 snap.Message = Release() ? "Macの標準制御（SMC）に任せています" : "自動制御へ戻せませんでした。再試行しています。";
@@ -337,6 +348,16 @@ namespace BootCampFan
             if (hotFor.ElapsedMilliseconds >= OverheatHoldMs) overheated = true;
             else if (hottest < OverheatOff) overheated = false;
 
+            // After giving up, leave the fans alone for a while instead of toggling them every second.
+            if (sinceRefused.IsRunning && sinceRefused.ElapsedMilliseconds < RetryAfterMs)
+            {
+                Release();
+                snap.Message = RefusedMessage;
+                snap.Warning = true;
+                return snap;
+            }
+            sinceRefused.Reset();
+
             bool ok = true;
             foreach (FanState f in snap.Fans)
             {
@@ -351,7 +372,9 @@ namespace BootCampFan
             if (badWrites >= MaxBadTicks)
             {
                 Release();
-                snap.Message = "SMCがファン制御を受け付けないため、自動制御に戻しています";
+                badWrites = 0;
+                sinceRefused.Restart();
+                snap.Message = RefusedMessage;
                 snap.Warning = true;
             }
             else if (overheated && cfg.Mode != FanMode.Max)
@@ -436,8 +459,14 @@ namespace BootCampFan
         {
             using (SmcDevice device = SmcDevice.Open())
             {
-                var c = new Controller(new Settings()) { smc = device };
-                c.ReleaseAll(device, (int)Math.Min(10, Nz(device.Read("FNum"))));
+                double fans = double.NaN;
+                for (int attempt = 0; attempt < 10 && double.IsNaN(fans); attempt++)
+                {
+                    if (attempt > 0) Thread.Sleep(100);
+                    fans = device.Read("FNum");
+                }
+                if (double.IsNaN(fans)) throw new SmcException("SMCからファン情報を読み取れませんでした。");
+                new Controller(new Settings()) { smc = device }.ReleaseAll(device, (int)Math.Min(10, fans));
             }
         }
     }
